@@ -3,6 +3,7 @@ import SwiftUI
 struct PositionRow: View {
     let position: Position
     @Binding var simOffset: Double
+    let showScrubber: Bool
 
     private var simPnl: Double {
         position.simulatedPnl(offsetPercent: simOffset)
@@ -10,6 +11,13 @@ struct PositionRow: View {
 
     private var simMark: Double? {
         position.markPrice.map { $0 * (1 + simOffset / 100) }
+    }
+
+    /// Where liquidation sits on the ruler, as a % move from mark.
+    private var liqOffsetPercent: Double? {
+        guard let liq = position.liquidationPx,
+              let mark = position.markPrice, mark > 0 else { return nil }
+        return (liq / mark - 1) * 100
     }
 
     var body: some View {
@@ -43,12 +51,14 @@ struct PositionRow: View {
                 }
             }
 
-            PriceScrubber(offset: $simOffset)
-                .padding(.vertical, 7)
+            if showScrubber {
+                PriceScrubber(offset: $simOffset, liqOffset: liqOffsetPercent)
+                    .padding(.vertical, 7)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
-        .padding(.bottom, 3)
+        .padding(.bottom, showScrubber ? 3 : 10)
     }
 
     private var roe: Double {
@@ -86,6 +96,8 @@ private struct SideBadge: View {
 /// needle. One tick = 1%, heavy tick every 5%, labels every 10%, ±30%.
 struct PriceScrubber: View {
     @Binding var offset: Double
+    /// % move at which the position liquidates; drawn as a red marker.
+    var liqOffset: Double?
 
     private static let pxPerPercent: CGFloat = 9
     private static let range: ClosedRange<Double> = -100...100
@@ -119,6 +131,19 @@ struct PriceScrubber: View {
                             .font(.system(size: 8))
                             .foregroundStyle(.white.opacity(alpha * 0.32)),
                         at: CGPoint(x: x, y: 25)
+                    )
+                }
+            }
+
+            // Liquidation marker: a red needle at the % move that wipes
+            // the position.
+            if let liq = liqOffset {
+                let x = cx + (CGFloat(liq) - CGFloat(offset)) * Self.pxPerPercent
+                if x > 2, x < size.width - 2 {
+                    context.fill(
+                        Path(roundedRect: CGRect(x: x - 0.5, y: 0, width: 1, height: 19),
+                             cornerRadius: 0.5),
+                        with: .color(.loss.opacity(0.85))
                     )
                 }
             }

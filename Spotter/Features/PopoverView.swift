@@ -1,15 +1,29 @@
 import SwiftUI
 
+enum PanelScreen {
+    case main
+    case wallet
+    case settings
+}
+
 struct PopoverView: View {
     @Bindable var store: PortfolioStore
-    @State private var isEditingWallet = false
-    // Height of the regular content, so the wallet editor can keep the
-    // panel the same size and controls don't jump under the cursor.
+    @State private var screen: PanelScreen = .main
+    // Height of the regular content, so subscreens keep the panel the
+    // same size and controls don't jump under the cursor.
     @State private var mainHeight: CGFloat = 0
+
+    private var pinnedHeight: CGFloat? { mainHeight > 0 ? mainHeight : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if store.hasWallet && !isEditingWallet {
+            if !store.hasWallet || screen == .wallet {
+                WalletEntryView(store: store, screen: $screen)
+                    .frame(minHeight: pinnedHeight, alignment: .top)
+            } else if screen == .settings {
+                SettingsView(store: store, screen: $screen)
+                    .frame(minHeight: pinnedHeight, alignment: .top)
+            } else {
                 VStack(alignment: .leading, spacing: 0) {
                     HeaderView(store: store)
                     Divider()
@@ -19,17 +33,11 @@ struct PopoverView: View {
                     }
                     positionList
                     Divider()
-                    FooterView(store: store, isEditingWallet: $isEditingWallet)
+                    FooterView(store: store, screen: $screen)
                 }
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
                     mainHeight = $0
                 }
-            } else {
-                WalletEntryView(store: store, isEditing: $isEditingWallet)
-                    .frame(
-                        minHeight: mainHeight > 0 ? mainHeight : nil,
-                        alignment: .top
-                    )
             }
         }
         .frame(width: 336)
@@ -78,7 +86,8 @@ struct PopoverView: View {
                     ForEach(store.positions) { position in
                         PositionRow(
                             position: position,
-                            simOffset: simBinding(for: position.coin)
+                            simOffset: simBinding(for: position.coin),
+                            showScrubber: store.showSimulation
                         )
                         if position.id != store.positions.last?.id {
                             Divider().padding(.leading, 16)
@@ -177,7 +186,13 @@ private struct HeaderView: View {
                 }
                 if let updated = store.lastUpdated {
                     Text("·")
-                    Text("upd \(updated, style: .relative) ago")
+                    if let error = store.errorMessage {
+                        Text("fetch failed · upd \(updated, style: .relative) ago")
+                            .foregroundStyle(Color.loss)
+                            .help(error)
+                    } else {
+                        Text("upd \(updated, style: .relative) ago")
+                    }
                 }
             }
             .font(.caption)
@@ -233,12 +248,12 @@ private struct StatCell: View {
 
 private struct FooterView: View {
     @Bindable var store: PortfolioStore
-    @Binding var isEditingWallet: Bool
+    @Binding var screen: PanelScreen
 
     var body: some View {
         HStack(spacing: 3) {
             BarAction(help: "Change wallet") {
-                isEditingWallet = true
+                screen = .wallet
             } label: {
                 Text(Format.shortAddress(store.wallet))
                     .font(.caption.weight(.medium))
@@ -248,29 +263,13 @@ private struct FooterView: View {
 
             Spacer(minLength: 4)
 
-            // Menu has its own internal metrics that never align with the
-            // plain-button actions, so the icon is drawn separately and a
-            // transparent menu trigger is stretched over the same box.
-            ZStack {
+            BarAction(help: "Settings") {
+                screen = .settings
+            } label: {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
-                Menu {
-                    Picker("Menu Bar Style", selection: $store.displayMode) {
-                        ForEach(MenuBarDisplayMode.allCases, id: \.self) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    Color.clear.contentShape(Rectangle())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
             }
-            .frame(width: 30, height: 26)
-            .hoverHighlight()
-            .help("Menu bar style")
 
             BarDivider()
 
@@ -411,10 +410,14 @@ private let onboardingLogo: NSImage? = Bundle.main
 
 private struct WalletEntryView: View {
     @Bindable var store: PortfolioStore
-    @Binding var isEditing: Bool
+    @Binding var screen: PanelScreen
     @State private var draft = ""
 
     private var isValid: Bool { HyperliquidClient.isValidAddress(draft) }
+
+    private var trimmedDraft: String {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -449,9 +452,30 @@ private struct WalletEntryView: View {
                     .onSubmit(save)
 
                 HStack(spacing: 8) {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(trimmedDraft, forType: .string)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .disabled(trimmedDraft.isEmpty)
+                    .help("Copy address")
+
+                    Button {
+                        if let url = URL(string: "https://app.hyperliquid.xyz/explorer/address/\(trimmedDraft.lowercased())") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.right.square")
+                    }
+                    .disabled(!isValid)
+                    .help("Open in Hyperliquid explorer")
+
                     Spacer()
-                    if isEditing {
-                        Button("Cancel") { isEditing = false }
+
+                    if store.hasWallet {
+                        Button("Cancel") { screen = .main }
+                            .keyboardShortcut(.cancelAction)
                     }
                     Button("Track Wallet", action: save)
                         .keyboardShortcut(.defaultAction)
@@ -469,7 +493,7 @@ private struct WalletEntryView: View {
 
     private func save() {
         guard isValid else { return }
-        store.wallet = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        isEditing = false
+        store.wallet = trimmedDraft
+        screen = .main
     }
 }

@@ -6,6 +6,7 @@ import Observation
 final class PortfolioStore {
     private static let walletKey = "walletAddress"
     private static let displayModeKey = "menuBarDisplayMode"
+    private static let showSimulationKey = "showSimulationControls"
     private static let pollInterval: Duration = .seconds(10)
 
     private(set) var snapshot: ClearinghouseState?
@@ -33,6 +34,13 @@ final class PortfolioStore {
         }
     }
 
+    var showSimulation: Bool {
+        didSet {
+            UserDefaults.standard.set(showSimulation, forKey: Self.showSimulationKey)
+            if !showSimulation { resetSimulation(animated: false) }
+        }
+    }
+
     private let client = HyperliquidClient()
     private var pollTask: Task<Void, Never>?
 
@@ -40,6 +48,8 @@ final class PortfolioStore {
         wallet = UserDefaults.standard.string(forKey: Self.walletKey) ?? ""
         displayMode = UserDefaults.standard.string(forKey: Self.displayModeKey)
             .flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .full
+        showSimulation = UserDefaults.standard
+            .object(forKey: Self.showSimulationKey) as? Bool ?? true
         restartPolling()
     }
 
