@@ -12,3 +12,6 @@ xcuserdata/
 # Archives / artifacts
 *.dmg
 *.xcarchive
+
+# Non-project docs
+Spotter_Landing_Brief.md
