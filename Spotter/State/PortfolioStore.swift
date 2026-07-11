@@ -80,16 +80,64 @@ final class PortfolioStore {
         }
     }
 
+    /// Lingering "recently scrubbed" state: stays lit while simulating and
+    /// for a few seconds after the last touch, extended by every use.
+    private(set) var scrubGlow = false
+    private var glowTask: Task<Void, Never>?
+
+    /// True only while the user is actively moving a scrubber.
+    private(set) var isScrubbing = false
+    /// Smoothed drag speed in percent/second — how hard the user is
+    /// working the control.
+    private(set) var scrubVelocity: Double = 0
+    private var lastScrubAt: TimeInterval?
+    private var scrubStopTask: Task<Void, Never>?
+
     /// User is scrubbing: interrupt any reset animation in flight.
     func setSimOffset(_ coin: String, _ value: Double) {
         simResetTask?.cancel()
+        let previous = simOffsets[coin] ?? 0
         simOffsets[coin] = value
+        extendGlow()
+        markScrubbing(delta: abs(value - previous))
+    }
+
+    private func markScrubbing(delta: Double) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastScrubAt {
+            let dt = max(0.004, now - last)
+            scrubVelocity = scrubVelocity * 0.65 + (delta / dt) * 0.35
+        }
+        lastScrubAt = now
+
+        isScrubbing = true
+        scrubStopTask?.cancel()
+        scrubStopTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            isScrubbing = false
+            scrubVelocity = 0
+            lastScrubAt = nil
+        }
+    }
+
+    private func extendGlow() {
+        scrubGlow = true
+        glowTask?.cancel()
+        glowTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            if !isSimulating { scrubGlow = false }
+        }
     }
 
     /// Eases every offset back to zero so the rulers glide home and the
     /// totals roll down instead of jumping.
     func resetSimulation(animated: Bool = true) {
         simResetTask?.cancel()
+        // Reset means back to live: the glow ends immediately.
+        glowTask?.cancel()
+        scrubGlow = false
         guard animated, isSimulating else {
             simOffsets = [:]
             return

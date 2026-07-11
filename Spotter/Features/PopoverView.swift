@@ -104,29 +104,79 @@ struct PopoverView: View {
     }
 }
 
+/// Integrates a variable-rate oscillation so the beat can speed up and
+/// slow down without phase jumps. Reference type: mutating it inside a
+/// TimelineView frame closure must not invalidate the view.
+private final class PulseClock {
+    private var phase: Double = 0
+    private var lastTime: Double?
+
+    func advance(to time: Double, hz: Double) -> Double {
+        let dt = min(0.1, time - (lastTime ?? time))
+        lastTime = time
+        phase += dt * hz * 2 * .pi
+        return phase
+    }
+}
+
 private struct HeaderView: View {
     let store: PortfolioStore
     @State private var breathing = false
     @State private var hoveringLogo = false
+    @State private var pulseClock = PulseClock()
 
     // How far the PnL dims on each update; small enough to feel like a
     // breath, not a blink.
     private static let breathDip = 0.90
     private static let breathHalf = 0.6
 
+    /// The cat leans with the scrubbed price direction, capped at ±14°.
+    private var simTilt: Double {
+        let net = store.simOffsets.values.reduce(0, +)
+        return max(-14, min(14, net * 0.2))
+    }
+
+    /// Amber and perked up while scrubbing or shortly after; the glow
+    /// covers active simulation and ends instantly on reset.
+    private var catEngaged: Bool {
+        store.scrubGlow
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             headerText
             Spacer(minLength: 8)
             if let logo = onboardingLogo {
-                Image(nsImage: logo)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(height: 22)
-                    .opacity(hoveringLogo ? 1.0 : 0.75)
-                    .scaleEffect(hoveringLogo ? 1.06 : 1.0)
-                    .animation(.easeInOut(duration: 0.28), value: hoveringLogo)
-                    .onHover { hoveringLogo = $0 }
+                // Per-frame stress: the cat trembles and shimmers while the
+                // user scrubs, intensity growing with the offset.
+                // Motion runs only while the user is actively dragging a
+                // scrubber; the amber fill lingers via the glow.
+                TimelineView(.animation(minimumInterval: 1 / 60, paused: !store.isScrubbing)) { timeline in
+                    let t = timeline.date.timeIntervalSinceReferenceDate
+                    let net = store.simOffsets.values.reduce(0, +)
+                    let intensity = store.isScrubbing ? min(1.0, 0.4 + abs(net) / 45) : 0
+                    let tremble = (sin(t * 26) * 2.6 + sin(t * 43) * 1.3) * intensity
+                    // Heart rate follows drag force: ~2 beats/s at a gentle
+                    // touch, up to ~9 when the user is flinging the ruler.
+                    let beatsPerSecond = 2.0 + min(7.0, store.scrubVelocity * 0.045)
+                    let phase = pulseClock.advance(to: t, hz: beatsPerSecond)
+                    // Eased bounce: |sin| gives sharp rebounds at the bottom
+                    // of each cycle, like a racing heartbeat.
+                    let pulse = pow(abs(sin(phase / 2)), 1.6) * 0.09 * intensity
+
+                    Image(nsImage: logo)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(height: 22)
+                        .foregroundStyle(catEngaged ? Color.sim : .white)
+                        .opacity(hoveringLogo || catEngaged ? 1.0 : 0.75)
+                        .scaleEffect((hoveringLogo || catEngaged ? 1.16 : 1.0) + pulse)
+                        .rotationEffect(.degrees(simTilt + tremble))
+                        .animation(.easeInOut(duration: 0.28), value: hoveringLogo)
+                        .animation(.easeOut(duration: 0.55), value: catEngaged)
+                }
+                .onHover { hoveringLogo = $0 }
             }
         }
         .padding(16)
