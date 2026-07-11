@@ -1,0 +1,141 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class PortfolioStore {
+    private static let walletKey = "walletAddress"
+    private static let displayModeKey = "menuBarDisplayMode"
+    private static let pollInterval: Duration = .seconds(10)
+
+    private(set) var snapshot: ClearinghouseState?
+    private(set) var dayPnl: Double?
+    private(set) var dayFunding: Double?
+    private(set) var lastUpdated: Date?
+    private(set) var errorMessage: String?
+
+    var wallet: String {
+        didSet {
+            UserDefaults.standard.set(wallet, forKey: Self.walletKey)
+            snapshot = nil
+            dayPnl = nil
+            dayFunding = nil
+            lastUpdated = nil
+            errorMessage = nil
+            simOffsets = [:]
+            restartPolling()
+        }
+    }
+
+    var displayMode: MenuBarDisplayMode {
+        didSet {
+            UserDefaults.standard.set(displayMode.rawValue, forKey: Self.displayModeKey)
+        }
+    }
+
+    private let client = HyperliquidClient()
+    private var pollTask: Task<Void, Never>?
+
+    init() {
+        wallet = UserDefaults.standard.string(forKey: Self.walletKey) ?? ""
+        displayMode = UserDefaults.standard.string(forKey: Self.displayModeKey)
+            .flatMap(MenuBarDisplayMode.init(rawValue:)) ?? .full
+        restartPolling()
+    }
+
+    var hasWallet: Bool { HyperliquidClient.isValidAddress(wallet) }
+
+    var positions: [Position] {
+        (snapshot?.assetPositions.map(\.position) ?? [])
+            .sorted { abs($0.unrealizedPnl) > abs($1.unrealizedPnl) }
+    }
+
+    var totalUnrealizedPnl: Double {
+        positions.reduce(0) { $0 + $1.unrealizedPnl }
+    }
+
+    var marginUsed: Double? { snapshot?.marginSummary.totalMarginUsed }
+
+    /// What-if price offsets per coin, in percent. Empty = live data.
+    var simOffsets: [String: Double] = [:]
+    private var simResetTask: Task<Void, Never>?
+
+    var isSimulating: Bool {
+        simOffsets.values.contains { $0 != 0 }
+    }
+
+    var simulatedTotal: Double {
+        positions.reduce(0) {
+            $0 + $1.simulatedPnl(offsetPercent: simOffsets[$1.coin] ?? 0)
+        }
+    }
+
+    /// User is scrubbing: interrupt any reset animation in flight.
+    func setSimOffset(_ coin: String, _ value: Double) {
+        simResetTask?.cancel()
+        simOffsets[coin] = value
+    }
+
+    /// Eases every offset back to zero so the rulers glide home and the
+    /// totals roll down instead of jumping.
+    func resetSimulation(animated: Bool = true) {
+        simResetTask?.cancel()
+        guard animated, isSimulating else {
+            simOffsets = [:]
+            return
+        }
+        simResetTask = Task { @MainActor in
+            while simOffsets.values.contains(where: { abs($0) > 0.05 }),
+                  !Task.isCancelled {
+                for (coin, value) in simOffsets {
+                    simOffsets[coin] = value * 0.72
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            if !Task.isCancelled { simOffsets = [:] }
+        }
+    }
+
+    /// Total notional position as reported by the exchange (sum of
+    /// absolute position values across longs and shorts).
+    var totalNotional: Double? { snapshot?.marginSummary.totalNtlPos }
+
+    var menuBarTitle: String {
+        guard hasWallet else { return "SP" }
+        guard snapshot != nil else { return "SP …" }
+        return Format.menuBarPnl(totalUnrealizedPnl, mode: displayMode)
+    }
+
+    func refresh() async {
+        guard hasWallet else { return }
+        do {
+            // Stats are secondary: fetch them concurrently, tolerate failure.
+            async let dayPnlRequest = client.dayPnl(user: wallet)
+            async let dayFundingRequest = client.dayFunding(user: wallet)
+
+            snapshot = try await client.clearinghouseState(user: wallet)
+            lastUpdated = .now
+            errorMessage = nil
+
+            dayPnl = try? await dayPnlRequest
+            dayFunding = try? await dayFundingRequest
+        } catch is CancellationError {
+            // Poll loop was torn down; nothing to report.
+        } catch let error as URLError where error.code == .cancelled {
+            // Same, surfaced through URLSession.
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func restartPolling() {
+        pollTask?.cancel()
+        guard hasWallet else { return }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refresh()
+                try? await Task.sleep(for: Self.pollInterval)
+            }
+        }
+    }
+}
