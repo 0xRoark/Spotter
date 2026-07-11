@@ -50,11 +50,8 @@ struct SettingsView: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("Menu bar view")
-                        .font(.caption)
-                    Spacer()
+            VStack(alignment: .leading, spacing: 0) {
+                SettingRow(title: "Menu bar view") {
                     Picker("", selection: $store.displayMode) {
                         ForEach(MenuBarDisplayMode.allCases, id: \.self) { mode in
                             Text(mode.label).tag(mode)
@@ -64,25 +61,30 @@ struct SettingsView: View {
                     .fixedSize()
                 }
 
-                Toggle(isOn: $launchAtLogin) {
-                    Text("Launch at login")
-                        .font(.caption)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .onChange(of: launchAtLogin) {
-                    LaunchAtLogin.set(launchAtLogin)
-                    launchAtLogin = LaunchAtLogin.isEnabled
+                Divider()
+
+                SettingRow(title: "Launch at login") {
+                    Toggle("", isOn: $launchAtLogin)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .onChange(of: launchAtLogin) {
+                            LaunchAtLogin.set(launchAtLogin)
+                            launchAtLogin = LaunchAtLogin.isEnabled
+                        }
                 }
 
-                Toggle(isOn: $store.showSimulation) {
-                    Text("Simulation controls")
-                        .font(.caption)
+                Divider()
+
+                SettingRow(title: "Simulation controls") {
+                    Toggle("", isOn: $store.showSimulation)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
                 }
-                .toggleStyle(.switch)
-                .controlSize(.small)
             }
-            .padding(16)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
 
             Spacer(minLength: 8)
 
@@ -92,6 +94,21 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 10)
         }
+    }
+}
+
+private struct SettingRow<Control: View>: View {
+    let title: String
+    @ViewBuilder let control: () -> Control
+
+    var body: some View {
+        HStack {
+            Text(title)
+                .font(.caption)
+            Spacer()
+            control()
+        }
+        .padding(.vertical, 11)
     }
 }
 
