@@ -24,6 +24,13 @@ struct ClearinghouseState: Decodable {
     let marginSummary: MarginSummary
 }
 
+/// Positions and totals merged across the main dex and all builder dexes.
+struct PortfolioSnapshot {
+    let positions: [Position]
+    let totalMarginUsed: Double
+    let totalNtlPos: Double
+}
+
 struct MarginSummary: Decodable {
     let totalNtlPos: Double
     let totalMarginUsed: Double
@@ -57,6 +64,17 @@ struct Position: Decodable, Identifiable {
 
     var id: String { coin }
     var isLong: Bool { szi >= 0 }
+
+    /// Builder-dex assets arrive as "xyz:AAPL"; the main dex has no prefix.
+    var dexName: String? {
+        guard let idx = coin.firstIndex(of: ":") else { return nil }
+        return String(coin[..<idx])
+    }
+
+    var displayCoin: String {
+        guard let idx = coin.firstIndex(of: ":") else { return coin }
+        return String(coin[coin.index(after: idx)...])
+    }
 
     /// Current mark price, derived from notional value and size.
     var markPrice: Double? {

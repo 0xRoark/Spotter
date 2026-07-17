@@ -25,9 +25,14 @@ struct PositionRow: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(position.coin)
+                        Text(position.displayCoin)
                             .font(.system(size: 12, weight: .semibold))
                         SideBadge(position: position)
+                        if let dex = position.dexName {
+                            Text(dex)
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                     detailLine
                         .font(.caption)

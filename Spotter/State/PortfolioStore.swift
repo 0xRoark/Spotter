@@ -9,7 +9,7 @@ final class PortfolioStore {
     private static let showSimulationKey = "showSimulationControls"
     private static let pollInterval: Duration = .seconds(10)
 
-    private(set) var snapshot: ClearinghouseState?
+    private(set) var snapshot: PortfolioSnapshot?
     private(set) var dayPnl: Double?
     private(set) var dayFunding: Double?
     private(set) var lastUpdated: Date?
@@ -56,7 +56,7 @@ final class PortfolioStore {
     var hasWallet: Bool { HyperliquidClient.isValidAddress(wallet) }
 
     var positions: [Position] {
-        (snapshot?.assetPositions.map(\.position) ?? [])
+        (snapshot?.positions ?? [])
             .sorted { abs($0.unrealizedPnl) > abs($1.unrealizedPnl) }
     }
 
@@ -64,7 +64,7 @@ final class PortfolioStore {
         positions.reduce(0) { $0 + $1.unrealizedPnl }
     }
 
-    var marginUsed: Double? { snapshot?.marginSummary.totalMarginUsed }
+    var marginUsed: Double? { snapshot?.totalMarginUsed }
 
     /// What-if price offsets per coin, in percent. Empty = live data.
     var simOffsets: [String: Double] = [:]
@@ -155,13 +155,29 @@ final class PortfolioStore {
     }
 
     /// Total notional position as reported by the exchange (sum of
-    /// absolute position values across longs and shorts).
-    var totalNotional: Double? { snapshot?.marginSummary.totalNtlPos }
+    /// absolute position values across longs and shorts, all dexes).
+    var totalNotional: Double? { snapshot?.totalNtlPos }
 
     var menuBarTitle: String {
         guard hasWallet else { return "SP" }
         guard snapshot != nil else { return "SP …" }
         return Format.menuBarPnl(totalUnrealizedPnl, mode: displayMode)
+    }
+
+    /// Builder-dex names, refreshed at most hourly — new dexes are rare.
+    private var builderDexNames: [String] = []
+    private var builderDexesFetchedAt: Date?
+
+    private func currentBuilderDexNames() async -> [String] {
+        if let fetched = builderDexesFetchedAt,
+           Date.now.timeIntervalSince(fetched) < 3600 {
+            return builderDexNames
+        }
+        if let names = try? await client.perpDexNames() {
+            builderDexNames = names
+            builderDexesFetchedAt = .now
+        }
+        return builderDexNames
     }
 
     func refresh() async {
@@ -171,9 +187,43 @@ final class PortfolioStore {
             async let dayPnlRequest = client.dayPnl(user: wallet)
             async let dayFundingRequest = client.dayFunding(user: wallet)
 
-            snapshot = try await client.clearinghouseState(user: wallet)
+            // Main dex is required; builder dexes (xyz, …) are best-effort.
+            async let mainRequest = client.clearinghouseState(user: wallet)
+            let builders = await currentBuilderDexNames()
+            let main = try await mainRequest
+
+            var positions = main.assetPositions.map(\.position)
+            var margin = main.marginSummary.totalMarginUsed
+            var notional = main.marginSummary.totalNtlPos
+
+            await withTaskGroup(of: ClearinghouseState?.self) { group in
+                for dex in builders {
+                    let client = self.client
+                    let wallet = self.wallet
+                    group.addTask {
+                        try? await client.clearinghouseState(user: wallet, dex: dex)
+                    }
+                }
+                for await state in group {
+                    guard let state else { continue }
+                    positions += state.assetPositions.map(\.position)
+                    margin += state.marginSummary.totalMarginUsed
+                    notional += state.marginSummary.totalNtlPos
+                }
+            }
+
+            snapshot = PortfolioSnapshot(
+                positions: positions,
+                totalMarginUsed: margin,
+                totalNtlPos: notional
+            )
             lastUpdated = .now
             errorMessage = nil
+
+            // Drop what-if offsets for positions that no longer exist.
+            simOffsets = simOffsets.filter { coin, _ in
+                positions.contains { $0.coin == coin }
+            }
 
             dayPnl = try? await dayPnlRequest
             dayFunding = try? await dayFundingRequest

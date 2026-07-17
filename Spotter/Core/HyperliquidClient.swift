@@ -21,9 +21,22 @@ struct HyperliquidClient: Sendable {
         return trimmed.dropFirst(2).allSatisfy(\.isHexDigit)
     }
 
-    func clearinghouseState(user: String) async throws -> ClearinghouseState {
-        let data = try await post(["type": "clearinghouseState", "user": normalize(user)])
+    /// Perp positions for one dex. `dex: nil` = Hyperliquid's main dex;
+    /// HIP-3 builder dexes (e.g. "xyz") hold separate positions.
+    func clearinghouseState(user: String, dex: String? = nil) async throws -> ClearinghouseState {
+        var body: [String: Any] = ["type": "clearinghouseState", "user": normalize(user)]
+        if let dex { body["dex"] = dex }
+        let data = try await post(body)
         return try JSONDecoder().decode(ClearinghouseState.self, from: data)
+    }
+
+    /// Names of all HIP-3 builder-deployed perp dexes (main dex excluded).
+    func perpDexNames() async throws -> [String] {
+        struct Dex: Decodable { let name: String }
+        let data = try await post(["type": "perpDexs"])
+        // The array's first element is null (the main dex).
+        let dexs = try JSONDecoder().decode([Dex?].self, from: data)
+        return dexs.compactMap { $0?.name }
     }
 
     /// PnL over the trailing day, from the portfolio history endpoint.
