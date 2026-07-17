@@ -15,3 +15,6 @@ xcuserdata/
 
 # Non-project docs
 Spotter_Landing_Brief.md
+
+# Landing site lives in its own repo
+site/
