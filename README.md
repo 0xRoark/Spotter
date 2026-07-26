@@ -21,7 +21,7 @@ Built for swing traders who hold multi-week positions and don't need a full trad
 ## Install
 
 ```
-brew install kostya0x/spotter/spotter
+brew install 0xRoark/spotter/spotter
 ```
 
 **First launch:** macOS will ask you to confirm an app it didn't notarize (it's open source, not paid through Apple's program). Open **System Settings → Privacy & Security → Open Anyway** — one time, and you're set.
@@ -36,8 +36,8 @@ Then paste any Hyperliquid address — your own, or anyone else's — and your P
 ## Build from source
 
 ```
-git clone https://github.com/kostya0x/spotter.git
-cd spotter
+git clone https://github.com/0xRoark/Spotter.git
+cd Spotter
 open Spotter.xcodeproj    # ⌘R in Xcode, or:
 xcodebuild -scheme Spotter -configuration Release build
 ```
