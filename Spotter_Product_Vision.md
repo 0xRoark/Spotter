@@ -1,10 +1,10 @@
-# HyperBar --- Product Vision
+# Spotter --- Product Vision
 
 ## Vision
 
 **See less. Miss nothing.**
 
-HyperBar is a native macOS menu bar companion for Hyperliquid traders.
+Spotter is a native macOS menu bar companion for Hyperliquid traders.
 
 It is not another trading terminal or portfolio tracker. Its goal is to
 reduce the need to constantly check Hyperliquid by providing ambient
